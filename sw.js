@@ -1,6 +1,6 @@
 /* 社長めぐり ― オフラインプレイ用サービスワーカー */
-const CACHE = 'shacho-meguri-v2';
-const VER = '2';
+const CACHE = 'shacho-meguri-v3';
+const VER = '3';
 const ASSETS = [
   './', './index.html',
   './css/style.css?v=' + VER,

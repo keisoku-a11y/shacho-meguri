@@ -354,4 +354,80 @@ test('東西の境界駅は全国マップでのみつながる', () => {
   assert.strictEqual(E.distance('all', 'fukui', 'gifu'), 1);
 });
 
+console.log('■ 中野区編（方眼マップ）');
+test('中野区内の全11駅・23物件で構成される', () => {
+  assert.ok(D.MAPS.nakano);
+  assert.strictEqual(D.MAPS.nakano.style, 'grid');
+  const map = E.getMap('nakano');
+  assert.strictEqual(map.stationList.length, 11);
+  assert.strictEqual(map.meta.start, 'nk_nakano');
+  assert.strictEqual(map.stationList.filter(s => s.type === 'property').length, 8);
+  assert.strictEqual(map.stationList.filter(s => s.type === 'plus').length, 1);
+  assert.strictEqual(map.stationList.filter(s => s.type === 'minus').length, 1);
+  assert.strictEqual(map.stationList.filter(s => s.type === 'card').length, 1);
+  let props = 0;
+  map.stationList.forEach(s => {
+    assert.strictEqual(s.region, 'nakano');
+    assert.strictEqual(s.pref, '東京都');
+    assert.ok(s.x >= 70 && s.x <= 490 && s.y >= 80 && s.y <= 740, s.name + ' の座標');
+    if (s.props) props += s.props.length;
+  });
+  assert.strictEqual(props, 23);
+  assert.ok(D.STATIONS.filter(s => s.region === 'nakano').every(s => s.id.startsWith('nk_')));
+  // 既存マップには混ざらない
+  assert.ok(!E.getMap('all').stations['nk_nakano']);
+  assert.ok(!E.getMap('east').stations['nk_nakano']);
+  assert.ok(!E.getMap('west').stations['nk_nakano']);
+});
+test('全路線が縦横どちらかの直線で、全体がつながっている', () => {
+  const map = E.getMap('nakano');
+  assert.strictEqual(map.edges.length, 11);
+  map.edges.forEach(e => {
+    const a = map.stations[e.a], b = map.stations[e.b];
+    assert.ok(a.x === b.x || a.y === b.y, `${a.name}-${b.name} が斜め`);
+  });
+  map.stationList.forEach(s => { assert.notStrictEqual(map.dist[map.meta.start][s.id], undefined, s.name); });
+  // 方眼のライン定義も実在する路線だけを指す
+  const pairs = new Set(map.edges.map(e => [e.a, e.b].sort().join('-')));
+  const used = new Set();
+  map.meta.routeLines.forEach(line => line.edges.forEach(pair => {
+    assert.ok(pairs.has([pair[0], pair[1]].sort().join('-')), line.name + ':' + pair.join('-'));
+    used.add([pair[0], pair[1]].sort().join('-'));
+  }));
+  assert.strictEqual(used.size, map.edges.length);
+});
+test('中野区編のゲーム開始・目的地抽選・CPU経路', () => {
+  const s = E.createGame({ mapKey: 'nakano', years: 1, players: [{ name: 'あなた', cpu: false }, { name: 'ミナト', cpu: true }] }, seeded(77));
+  assert.ok(s.players.every(p => p.pos === 'nk_nakano' && p.cash === 1000));
+  assert.strictEqual(Object.keys(s.owners).length, 23);
+  assert.strictEqual(s.totalTurns, 12);
+  const rng = seeded(78);
+  for (let i = 0; i < 300; i++) {
+    const id = E.pickDestination('nakano', 'nk_nakano', [], rng);
+    assert.notStrictEqual(id, 'nk_nakano');
+    assert.notStrictEqual(id, 'nk_shinnakano'); // マイナス駅は目的地にならない
+    assert.ok(E.distance('nakano', 'nk_nakano', id) >= 4, id);
+  }
+  s.players[1].pos = 'nk_nakano';
+  s.destination = { id: 'nk_shinnakano', base: 500, setTurn: 0 };
+  assert.strictEqual(E.cpuChooseRoute(s, 1, 'nk_nakano', null), 'nk_shinnakano');
+  s.destination = { id: 'nk_nogata', base: 500, setTurn: 0 };
+  assert.strictEqual(E.cpuChooseRoute(s, 1, 'nk_nakano', null), 'nk_araisakuyamae');
+  // 中野新橋へは 新中野経由と東中野経由が同じ3マス。どちらかを選べばよい
+  s.destination = { id: 'nk_nakanoshinbashi', base: 500, setTurn: 0 };
+  assert.ok(['nk_shinnakano', 'nk_higashinakano'].includes(E.cpuChooseRoute(s, 1, 'nk_nakano', null)));
+});
+test('中野区編でも物件の独占・決算ができる', () => {
+  const s = fresh('nakano', 1, 2, 79);
+  s.players[0].cash = 5000;
+  s.players[0].pos = 'nk_nogata';
+  assert.strictEqual(E.buyProperty(s, 0, 'nk_nogata', 0).completes, false);
+  assert.strictEqual(E.buyProperty(s, 0, 'nk_nogata', 1).completes, false);
+  assert.strictEqual(E.buyProperty(s, 0, 'nk_nogata', 2).completes, false);
+  assert.strictEqual(E.buyProperty(s, 0, 'nk_nogata', 3).completes, true);
+  assert.strictEqual(E.stationIncomeFor(s, 0, 'nk_nogata').amount, (40 + 34 + 30 + 28) * 2);
+  const rows = E.settle(s);
+  assert.ok(rows[0].income > 0);
+});
+
 console.log('\n' + (process.exitCode ? 'FAILED' : 'ALL TESTS PASSED') + ' (' + passed + ')');

@@ -271,7 +271,7 @@
       const raw = localStorage.getItem(SAVE_KEY);
       if (raw) {
         const obj = JSON.parse(raw);
-        if (E.isValidSave(obj)) valid = obj; else clearSave();
+        if (E.isValidSave(obj) && !obj.over) valid = obj; else clearSave();
       }
     } catch (e) { valid = null; clearSave(); }
     const btn = $('#btnContinue'), info = $('#continueInfo');
@@ -320,15 +320,16 @@
     { years: 3, label: '3年', sub: '定番', hint: '3年（36か月）の定番勝負。物件を育てて大逆転を狙おう。' },
     { years: 5, label: '5年', sub: 'たっぷり', hint: '5年（60か月）の長期戦。独占物件をいくつ集められるか。' }
   ];
+  const MAP_ORDER = ['nakano', 'all', 'east', 'west'];
   function renderSetup() {
     // マップ
-    $('#mapChoices').innerHTML = ['all', 'east', 'west'].map(key => {
+    $('#mapChoices').innerHTML = MAP_ORDER.map(key => {
       const meta = D.MAPS[key];
       const count = E.getMap(key).stationList.length;
       const sel = setupState.mapKey === key;
-      return `<button type="button" class="map-choice ${sel ? 'is-selected' : ''}" data-map="${key}" aria-pressed="${sel}">
+      return `<button type="button" class="map-choice ${sel ? 'is-selected' : ''} ${key === 'nakano' ? 'is-nakano' : ''}" data-map="${key}" aria-pressed="${sel}">
         <span class="mc-icon">${meta.icon}</span>
-        <span class="mc-text"><span class="mc-name">${meta.name}<span class="mc-stations">${count}駅</span></span><span class="mc-desc">${meta.tagline} ／ ${meta.desc}</span></span>
+        <span class="mc-text"><span class="mc-name">${meta.name}${meta.isNew ? '<span class="mc-new">NEW</span>' : ''}<span class="mc-stations">${count}駅</span></span><span class="mc-desc">${meta.tagline} ／ ${meta.desc}</span></span>
         <span class="mc-check" aria-hidden="true"></span>
       </button>`;
     }).join('');
@@ -339,7 +340,7 @@
       return `<button type="button" class="seg-btn ${sel ? 'is-selected' : ''}" data-years="${o.years}" aria-pressed="${sel}"><strong>${o.label}</strong><span>${o.sub}</span></button>`;
     }).join('');
     const yo = YEAR_OPTIONS.find(o => o.years === setupState.years) || YEAR_OPTIONS[1];
-    $('#yearHint').textContent = yo.hint;
+    $('#yearHint').textContent = yo.hint + (setupState.mapKey === 'nakano' ? ' 中野区編はまず1年（12か月）がおすすめ。' : '');
 
     // 人数
     $('#playerCountChoices').innerHTML = [2, 3, 4].map(n => {
@@ -371,7 +372,10 @@
     $('#mapChoices').addEventListener('click', e => {
       const btn = e.target.closest('[data-map]');
       if (!btn) return;
-      setupState.mapKey = btn.dataset.map;
+      const key = btn.dataset.map;
+      setupState.mapKey = key;
+      // 中野区編はコンパクトなので、選んだときは1年を初期選択にする（あとから変更可）
+      if (key === 'nakano') setupState.years = 1;
       Sound.click(); renderSetup();
     });
     $('#yearChoices').addEventListener('click', e => {
@@ -453,14 +457,18 @@
   }
 
   // ───────────────────────── 地図カメラ・描画 ─────────────────────────
+  function isGridMap() { return !!(mapInfo && mapInfo.meta && mapInfo.meta.style === 'grid'); }
   function computeBaseView() {
     const vp = $('#mapViewport');
     const rect = vp.getBoundingClientRect();
     if (!mapInfo || rect.width < 5 || rect.height < 5) return false;
     const b = mapInfo.bounds;
     const bw = b.maxX - b.minX, bh = b.maxY - b.minY;
-    // 目的地バー（上）と地図コントロール（右）に重ならない安全領域へ全景を収める
-    const safe = { left: 6, top: 76, right: 52, bottom: 6 };
+    // 目的地バー（上）と地図コントロール（右）に重ならない安全領域へ全景を収める。
+    // 方眼マップはコントロールを出さず、上部にトースト表示用の余白（トーストレーン）を確保する。
+    const grid = isGridMap();
+    // 小さい画面（高さ600px未満）では、盤面を大きく見せるため上部のトーストレーンを詰める
+    const safe = { left: 6, top: grid ? (rect.height < 600 ? 100 : 146) : 76, right: grid ? 6 : 52, bottom: 6 };
     const sw = Math.max(60, rect.width - safe.left - safe.right);
     const sh = Math.max(60, rect.height - safe.top - safe.bottom);
     const ar = rect.width / rect.height;
@@ -483,7 +491,8 @@
     if (!baseView || !mapInfo || rect.width < 5) return;
     const px1 = rect.width / baseView.w;
     mapInfo.stationList.forEach(s => {
-      labelMin[s.id] = clamp(26 / (Math.max(1, mapInfo.nearest[s.id] || 30) * px1), 1.3, 4.8);
+      // 方眼マップは全景を常に表示するので、全駅の名前を常に出しておく
+      labelMin[s.id] = isGridMap() ? 0.1 : clamp(26 / (Math.max(1, mapInfo.nearest[s.id] || 30) * px1), 1.3, 4.8);
     });
   }
   function clampTarget(t) {
@@ -538,6 +547,7 @@
     });
   }
   function getFocusRel(id) {
+    if (isGridMap()) return 1;
     if (!baseView) return 2.2;
     const rect = $('#mapViewport').getBoundingClientRect();
     if (rect.width < 5) return 2.2;
@@ -547,6 +557,7 @@
   }
   function focusStation(id, rel, duration) {
     if (!mapInfo || !baseView) return Promise.resolve(false);
+    if (isGridMap()) return Promise.resolve(false); // 方眼マップは全景固定
     const s = mapInfo.stations[id];
     if (!s) return Promise.resolve(false);
     return tweenCamera({ cx: s.x, cy: s.y, rel: rel || getFocusRel(id) }, duration === undefined ? 360 : duration);
@@ -558,7 +569,9 @@
     const svg = $('#mapSvg');
     svg.setAttribute('viewBox', `${vx.toFixed(2)} ${vy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
     const vp = $('#mapViewport');
-    vp.classList.toggle('is-overview', cam.rel < 1.3);
+    const grid = isGridMap();
+    vp.classList.toggle('is-overview', !grid && cam.rel < 1.3);
+    vp.classList.toggle('is-grid-mode', grid);
     updateOverlay();
   }
   function screenToMap(clientX, clientY, rect) {
@@ -584,7 +597,34 @@
   }
 
   // ───────────────────────── 地図の構築 ─────────────────────────
+  // 中野区編：日本地図を使わず、生成りの方眼と縦横の路線だけのシンプルな盤面
+  function buildGridMapSvg() {
+    const lines = mapInfo.meta.routeLines || [];
+    const routesSvg = lines.map(line => (line.edges || []).map(pair => {
+      const a = mapInfo.stations[pair[0]], b = mapInfo.stations[pair[1]];
+      if (!a || !b) return '';
+      const x1 = a.x.toFixed(1), y1 = a.y.toFixed(1), x2 = b.x.toFixed(1), y2 = b.y.toFixed(1);
+      const dash = line.dash ? ` stroke-dasharray="${line.dash}"` : '';
+      const under = line.dash ? '' : `<line class="route route-under" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+      return `<g class="route-grid ${line.dash ? 'is-bus' : ''}">${under}<line class="route route-line" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"${dash}/></g>`;
+    }).join('')).join('');
+    const svg = $('#mapSvg');
+    svg.innerHTML = `<defs>
+      <pattern id="graphPaper" width="40" height="40" patternUnits="userSpaceOnUse">
+        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#e6dfd0" stroke-width="1"/>
+      </pattern>
+      <pattern id="graphPaperMajor" width="160" height="160" patternUnits="userSpaceOnUse">
+        <path d="M 160 0 L 0 0 0 160" fill="none" stroke="#d9d0bd" stroke-width="1.2"/>
+      </pattern>
+    </defs>
+    <rect x="-600" y="-600" width="2400" height="2600" fill="#f7f2e7"/>
+    <rect x="-600" y="-600" width="2400" height="2600" fill="url(#graphPaper)"/>
+    <rect x="-600" y="-600" width="2400" height="2600" fill="url(#graphPaperMajor)"/>
+    <text class="grid-watermark" x="280" y="492" text-anchor="middle">中野区</text>
+    <g class="grid-routes">${routesSvg}</g>`;
+  }
   function buildMapSvg() {
+    if (isGridMap()) { buildGridMapSvg(); return; }
     const edgesSvg = mapInfo.edges.map(e => {
       const a = mapInfo.stations[e.a], b = mapInfo.stations[e.b];
       return `<g class="route ${e.sea ? 'is-sea' : ''}"><line class="route route-under" x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/><line class="route route-line" x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/></g>`;
@@ -760,7 +800,7 @@
 
   // ───────────────────────── 地図ジェスチャー ─────────────────────────
   function onPointerDown(e) {
-    if (!S || activeModal) return;
+    if (!S || activeModal || isGridMap()) return;
     if (e.target.closest && e.target.closest('.map-ui')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelCameraAnim();
@@ -826,7 +866,7 @@
     }
   }
   function onWheel(e) {
-    if (!S || activeModal || !baseView) return;
+    if (!S || activeModal || !baseView || isGridMap()) return;
     if (e.target.closest && e.target.closest('.map-ui')) return;
     e.preventDefault();
     const rel = clamp(cam.rel * Math.exp(-e.deltaY * 0.0014), 1, MAX_ZOOM);
@@ -834,7 +874,7 @@
     zoomAtClient(e.clientX, e.clientY, rel);
   }
   function handleMapTap(clientX, clientY) {
-    if (!S || S.phase !== 'ready' || activeModal) return;
+    if (!S || S.phase !== 'ready' || activeModal || isGridMap()) return;
     const rect = $('#mapViewport').getBoundingClientRect();
     const x = clientX - rect.left, y = clientY - rect.top;
     let best = null, bd = 28;
@@ -973,11 +1013,12 @@
     await beginTurn(token);
   }
 
-  async function continueGame() {
+  async function continueGame(opts) {
+    const auto = !!(opts && opts.auto);
     let obj = null;
     try { obj = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { obj = null; }
-    if (!E.isValidSave(obj)) { clearSave(); refreshTitle(); showGlobalToast('セーブデータを読み込めませんでした'); return; }
-    Sound.init();
+    if (!E.isValidSave(obj) || obj.over) { clearSave(); refreshTitle(); if (!auto) showGlobalToast('セーブデータを読み込めませんでした'); return; }
+    if (!auto) Sound.init(); // 起動時の自動再開では、最初のタップまで音を鳴らさない
     const token = ++runToken;
     cancelCameraAnim(); hideDice(); closeModalDom();
     selectedCards = []; turnStartSnapshot = null; hopAnim = null;
@@ -991,6 +1032,14 @@
     if (token !== runToken) return;
     refreshBaseView();
     await beginTurn(token);
+  }
+  // 起動時（ページ読み込み時）に有効なセーブがあれば、タイトルを飛ばして自動で続きから再開する
+  function tryAutoResumeOnLaunch() {
+    let obj = null;
+    try { obj = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { obj = null; }
+    if (!E.isValidSave(obj) || obj.over) return false;
+    continueGame({ auto: true }).catch(handleError);
+    return true;
   }
   function settleLayout() {
     return new Promise(resolve => {
@@ -1230,7 +1279,7 @@
       const vw = baseView.w / cam.rel, vh = baseView.h / cam.rel;
       const tx = (to.x - (cam.cx - vw / 2)) / vw * rect.width;
       const ty = (to.y - (cam.cy - vh / 2)) / vh * rect.height;
-      if (tx < rect.width * 0.2 || tx > rect.width * 0.8 || ty < rect.height * 0.22 || ty > rect.height * 0.8) {
+      if (!isGridMap() && (tx < rect.width * 0.2 || tx > rect.width * 0.8 || ty < rect.height * 0.22 || ty > rect.height * 0.8)) {
         tweenCamera({ cx: to.x, cy: to.y, rel: cam.rel }, dur + 70);
       }
       const step = (now) => {
@@ -1269,7 +1318,7 @@
     log(bonbi.text, bonbi.moved ? 'bonbi' : 'info');
     updateDestMarkerText(); renderHud(); updateOverlay();
     // 到着・次の目的地・貧乏神はダイアログで止めず、自動で消えるトーストだけで知らせる
-    showToast(`🚩 ${esc(st.name)} に到着！ +${fmtShort(reward)}円 → 次の目的地 ${esc(nd.name)}`, 'arrive', { playerId: p.id, dur: 1450 });
+    showToast(`🚩 ${esc(st.name)} 到着 +${fmtShort(reward)}円 → 目的地 ${esc(nd.name)}`, 'arrive', { playerId: p.id, dur: 1450 });
     if (bonbi.moved) {
       spawnFloater('👹 貧乏神', bonbi.holder, 'minus');
     }
@@ -1790,7 +1839,8 @@
     <section><h4>👹 貧乏神</h4><p>誰かが目的地に着くと、<b>新しい目的地から一番遠い社長</b>に貧乏神がとりつきます。貧乏神がついている社長の番のはじめに、お金を巻き上げられる・カードを破られる・物件を半額でたたき売られる…などのいたずらが起きます。目的地に着くか、お祓いカード・なすりつけカードで追い払いましょう。</p></section>
     <section><h4>🃏 カード</h4><p>手札は12枚まで。カード駅や福袋カードで手に入ります。<b>進行カード</b>（急行＋3、特急＋5、新幹線＋8、のぞみ＋12、はやぶさ＋18、リニア＋25）はサイコロの前に何枚でも組み合わせて使え、出た目に加算されます。<b>便利・妨害カード</b>は自分の番ならいつでもその場で使えます。</p></section>
     <section><h4>💰 3月の決算</h4><p>3月は決算月。持ち物件の年間収益がまとめて手元に入ります。年数が進むと、援助金も少しずつアップしていきます。</p></section>
-    <section><h4>📱 地図の操作</h4><p>ピンチ／ホイールで拡大・縮小、ドラッグで移動。右上の＋・−・全体・📍ボタンでも操作できます。駅をタップすると駅の情報を表示します。</p></section>
+    <section><h4>🏙️ 中野区編</h4><p>中野区内の全11駅を、方眼と縦横のラインだけで描いたコンパクトなマップです。日本地図や海は出ず、盤面全体が最初から最後まで表示されます。物件価格も少し小さめで、1年（12か月）がおすすめです。</p></section>
+    <section><h4>📱 地図の操作</h4><p>ピンチ／ホイールで拡大・縮小、ドラッグで移動。右上の＋・−・全体・📍ボタンでも操作できます。駅をタップすると駅の情報を表示します（中野区編は全景固定で、そのまま表示されます）。</p></section>
     <section><h4>⚙️ テンポ設定（メニュー）</h4><p>「物件を自動で買う」「分かれ道はおまかせ」は初期状態でON。サイコロのあとに止まらず進みたい人向けです。OFFにすると、購入画面や進路選択画面が開きます。「演出スピード：はやい」でさらにサクサク進みます。</p></section>
   </div>`;
 
@@ -1884,6 +1934,10 @@
       if (!S || activeModal) return;
       Sound.click();
       const id = S.destination.id;
+      if (isGridMap()) {
+        showToast(`🚩 目的地：${esc(station(id).name)}（援助金 ${fmtShortYen(E.destinationReward(S))}）`, 'info', { dur: 1500 });
+        return;
+      }
       focusStation(id, Math.max(getFocusRel(id), Math.min(cam.rel, 5.4)), 340);
       showToast(`🚩 目的地：${esc(station(id).name)}（援助金 ${fmtShortYen(E.destinationReward(S))}）`, 'info', { dur: 1500 });
     });
@@ -1957,11 +2011,14 @@
     if (/[?&]debug=1/.test(location.search)) {
       window.__meguriDebug = {
         state: () => S,
-        cam: () => ({ cam: Object.assign({}, cam), base: baseView ? Object.assign({}, baseView) : null, labelMin: Object.assign({}, labelMin) }),
+        cam: () => ({ cam: Object.assign({}, cam), base: baseView ? Object.assign({}, baseView) : null, labelMin: Object.assign({}, labelMin), grid: isGridMap() }),
         activeModal: () => (activeModal ? activeModal.kind : null),
-        focus: (id, rel, dur) => focusStation(id, rel, dur)
+        focus: (id, rel, dur) => focusStation(id, rel, dur),
+        setDest: (id) => { if (S) { S.destination.id = id; S.destination.base = 600; updateDestMarkerText(); renderHud(); updateOverlay(); } }
       };
     }
+    // セーブがあれば起動時に自動で続きから再開（タイトルを飛ばす）
+    tryAutoResumeOnLaunch();
     // PWA（対応ブラウザのみ）
     if ('serviceWorker' in navigator && location.protocol === 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
       window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });

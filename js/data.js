@@ -30,6 +30,12 @@
     id, name, pref, region, lon, lat, icon, desc, type: 'card'
   }, extra || {});
 
+  // 中野区編（方眼マップ）用：緯度経度の代わりに盤面座標 mx/my を持たせる
+  const gprop = (id, name, x, y, icon, desc, props) => prop(id, name, '東京都', 'nakano', 0, 0, icon, desc, props, { mx: x, my: y, ld: 'b' });
+  const gplus = (id, name, x, y, icon, desc, value) => plus(id, name, '東京都', 'nakano', 0, 0, icon, desc, value, { mx: x, my: y, ld: 'b' });
+  const gminus = (id, name, x, y, icon, desc, value) => minus(id, name, '東京都', 'nakano', 0, 0, icon, desc, value, { mx: x, my: y, ld: 'b' });
+  const gcard = (id, name, x, y, icon, desc) => card(id, name, '東京都', 'nakano', 0, 0, icon, desc, { mx: x, my: y, ld: 'b' });
+
   const STATIONS = [
     // ───────── 北海道 ─────────
     prop('sapporo', '札幌', '北海道', 'hokkaido', 141.354, 43.062, '🍜', '時計台と味噌ラーメンの街', [
@@ -205,7 +211,38 @@
     ], { ld: 'l' }),
     prop('naha', '那覇', '沖縄県', 'okinawa', 127.680, 26.210, '🏝️', '沖縄そばと泡盛、青い海', [
       p('沖縄そば本舗', 350, 34, '🍜'), p('泡盛の蔵元', 420, 40, '🥃'), p('美ら海の青', 640, 62, '🐠'), p('国際通り', 440, 42, '🛍️')
-    ], { ld: 'r' })
+    ], { ld: 'r' }),
+
+    // ───────── 中野区（東京都・方眼マップ） ─────────
+    // 中野区内の全11駅。座標は方眼（列 c1=70, c2=210, c3=350, c4=490 / 行 r1=80, r2=300, r3=520, r4=740）。
+    gprop('nk_nakano', '中野', 350, 300, '🏙️', 'サブカルと商店街、再開発の街', [
+      p('中野ブロードウェイ', 880, 80, '🛍️'), p('中野セントラルパーク', 720, 66, '🌳'), p('鍋横商店街', 520, 48, '🍢'),
+      p('中野レンガ通り', 460, 42, '🧱'), p('中野四季の森公園', 600, 54, '🌲')
+    ]),
+    gprop('nk_nogata', '野方', 350, 80, '🍢', '下町の商店街とラーメンの街', [
+      p('野方商店街', 420, 40, '🏮'), p('野方の焼き鳥横丁', 360, 34, '🍢'), p('野方ラーメン店', 320, 30, '🍜'), p('妙正寺川の桜並木', 300, 28, '🌸')
+    ]),
+    gprop('nk_araisakuyamae', '新井薬師前', 490, 300, '⛩️', 'お薬師さまと緑の公園', [
+      p('新井薬師 梅照院', 480, 44, '⛩️'), p('薬師あいロード商店街', 360, 34, '🛍️'), p('平和の森公園', 420, 40, '🌳')
+    ]),
+    gprop('nk_nakanosakaue', '中野坂上', 210, 520, '🏢', 'オフィスと大学、新高層の街', [
+      p('中野坂上サンブライト', 620, 56, '🏢'), p('東京工芸大学 中野キャンパス', 540, 50, '🎨'), p('中野坂上オフィス街', 460, 42, '🏬')
+    ]),
+    gprop('nk_higashinakano', '東中野', 350, 520, '🌉', '神田川と下町情緒の街', [
+      p('東中野銀座通り', 360, 34, '🏮'), p('神田川沿いのカフェ', 320, 30, '☕')
+    ]),
+    gprop('nk_saginomiya', '鷺ノ宮', 70, 80, '☕', '住宅街にひろがる商店街', [
+      p('鷺ノ宮駅前商店街', 340, 32, '🛍️'), p('鷺宮の喫茶店', 280, 26, '☕')
+    ]),
+    gprop('nk_numabukuro', '沼袋', 490, 80, '⛩️', '氷川神社と下町の商店街', [
+      p('沼袋氷川神社', 380, 36, '⛩️'), p('沼袋商店街', 300, 28, '🏮')
+    ]),
+    gprop('nk_todai', '都立家政', 210, 80, '🍛', 'カレーと商店街の街', [
+      p('都立家政商店街', 320, 30, '🏮'), p('家政のカレー店', 260, 26, '🍛')
+    ]),
+    gcard('nk_nakanoshinbashi', '中野新橋', 70, 520, '🌉', '神田川に架かる橋のたもと'),
+    gplus('nk_nakanofujimicho', '中野富士見町', 70, 740, '🏘️', '住宅街のなかのプラス駅', 160),
+    gminus('nk_shinnakano', '新中野', 210, 300, '🚉', 'オフィス街のマイナス駅', 150)
   ];
 
   // 路線（双方向）。第3要素が 'sea' のものは航路・海底トンネル（破線表示）。
@@ -251,7 +288,14 @@
     ['kokura', 'hakata'], ['hakata', 'saga'], ['saga', 'nagasaki'],
     ['hakata', 'kumamoto'], ['kokura', 'oita'], ['oita', 'aso'], ['aso', 'kumamoto'],
     ['oita', 'miyazaki'], ['kumamoto', 'kagoshima'], ['miyazaki', 'kagoshima'],
-    ['kagoshima', 'naha', 'sea']
+    ['kagoshima', 'naha', 'sea'],
+    // 中野区編（すべて縦横どちらかの直線。'bus' は破線のバス路線）
+    ['nk_saginomiya', 'nk_todai'], ['nk_todai', 'nk_nogata'], ['nk_nogata', 'nk_numabukuro'],
+    ['nk_numabukuro', 'nk_araisakuyamae'],
+    ['nk_araisakuyamae', 'nk_nakano', 'bus'],
+    ['nk_nakano', 'nk_shinnakano'], ['nk_shinnakano', 'nk_nakanosakaue'],
+    ['nk_nakano', 'nk_higashinakano'], ['nk_higashinakano', 'nk_nakanosakaue'],
+    ['nk_nakanosakaue', 'nk_nakanoshinbashi'], ['nk_nakanoshinbashi', 'nk_nakanofujimicho']
   ];
 
   const REGIONS = {
@@ -263,7 +307,8 @@
     chugoku: { name: '中国', color: '#d95c78' },
     shikoku: { name: '四国', color: '#2a9a9a' },
     kyushu: { name: '九州', color: '#d9822b' },
-    okinawa: { name: '沖縄', color: '#db5d8a' }
+    okinawa: { name: '沖縄', color: '#db5d8a' },
+    nakano: { name: '中野区', color: '#2f7f8a' }
   };
 
   const MAPS = {
@@ -284,6 +329,21 @@
       tagline: '近畿・中国・四国・九州・沖縄', desc: '古都から南の島へ。30駅の西日本マップ。',
       regions: ['kansai', 'chugoku', 'shikoku', 'kyushu', 'okinawa'],
       start: 'osaka'
+    },
+    nakano: {
+      key: 'nakano', name: '中野区編', badge: '中野', icon: '🏙️', style: 'grid', isNew: true,
+      tagline: '中野区内11駅・方眼マップ', desc: '中野区だけのコンパクトな街めぐり。縦横ラインのシンプル盤面。1年がおすすめ。',
+      regions: ['nakano'],
+      start: 'nk_nakano',
+      // 方眼マップの路線表示（色・破線・線のまとまり）。駅の並びは STATIONS / EDGES 側で定義。
+      // 見た目は紺のラインに統一（バス路線だけ破線）。色は持たせずシンプルに。
+      routeLines: [
+        { name: '西武新宿線', edges: [['nk_saginomiya', 'nk_todai'], ['nk_todai', 'nk_nogata'], ['nk_nogata', 'nk_numabukuro'], ['nk_numabukuro', 'nk_araisakuyamae']] },
+        { name: '中野通りバス', dash: '1 7', edges: [['nk_araisakuyamae', 'nk_nakano']] },
+        { name: '丸ノ内線', edges: [['nk_nakano', 'nk_shinnakano'], ['nk_shinnakano', 'nk_nakanosakaue'], ['nk_nakanosakaue', 'nk_nakanoshinbashi'], ['nk_nakanoshinbashi', 'nk_nakanofujimicho']] },
+        { name: 'JR中央線', edges: [['nk_nakano', 'nk_higashinakano']] },
+        { name: '都営大江戸線', edges: [['nk_nakanosakaue', 'nk_higashinakano']] }
+      ]
     }
   };
 

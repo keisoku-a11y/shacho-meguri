@@ -227,6 +227,7 @@ img, svg { display: block; }
 .mc-name { font-weight: 900; font-size: 15px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mc-stations { font-size: 9.5px; font-weight: 800; background: rgba(27, 42, 70, .08); padding: 1px 7px; border-radius: 999px; color: var(--ink-2); letter-spacing: .02em; }
 .mc-desc { font-size: 10.5px; color: var(--ink-3); line-height: 1.45; font-weight: 600; }
+.mc-new { font-size: 8.5px; font-weight: 900; color: #fff; background: var(--coral); border-radius: 999px; padding: 1px 6px; letter-spacing: .07em; line-height: 1.55; }
 .mc-check {
   width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(27, 42, 70, .18);
   flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
@@ -370,6 +371,22 @@ img, svg { display: block; }
 }
 .map-ctrl:active { transform: scale(.93); }
 .map-ctrl-locate { background: #fff1d5; font-size: 17px; }
+
+/* 中野区編：方眼と縦横ラインだけのシンプル盤面 */
+.map-viewport.is-grid-mode { background: #f7f2e7; }
+.map-viewport.is-grid-mode .map-controls { display: none; }
+.map-viewport.is-grid-mode .toast-layer { right: 10px; }
+.grid-watermark {
+  font-family: var(--font); font-size: 178px; font-weight: 900; letter-spacing: .08em;
+  fill: #1b2a46; opacity: .045; pointer-events: none; user-select: none;
+}
+.route-grid .route-under { stroke: #fffaf0; stroke-width: 9px; opacity: .95; }
+.route-grid .route-line { stroke-width: 4px; stroke-linecap: round; stroke-linejoin: round; }
+.route-grid.is-bus .route-line { stroke-width: 3.2px; stroke-linecap: round; }
+.map-viewport.is-grid-mode .node { left: -11px; top: -11px; width: 22px; height: 22px; box-shadow: 0 2px 5px rgba(27, 42, 70, .24); }
+.map-viewport.is-grid-mode .st-label { box-shadow: 0 1px 3px rgba(27, 42, 70, .08); background: rgba(255, 252, 246, .97); border-color: rgba(27, 42, 70, .16); }
+.map-viewport.is-grid-mode .st-label.dir-b { top: 26px; }
+.map-viewport.is-grid-mode .ov-station.is-current .st-label { background: var(--ink); }
 
 /* 駅ノード */
 .ov-station { position: absolute; left: 0; top: 0; width: 0; height: 0; transform: translate3d(var(--x, 0px), var(--y, 0px), 0); }
@@ -951,6 +968,8 @@ img, svg { display: block; }
   .game-screen > .dock { border-left: 1.5px solid rgba(27, 42, 70, .1); border-right: 1.5px solid rgba(27, 42, 70, .1); }
 }
 @media (max-height: 700px) {
+  .map-viewport.is-grid-mode .st-label { font-size: 10px; padding: 2px 5px; border-radius: 6px; }
+  .map-viewport.is-grid-mode .st-label.dir-b { top: 23px; }
   .title-hero { min-height: 405px; padding-top: calc(12px + env(safe-area-inset-top)); }
   .title-logo { font-size: clamp(48px, 13.5vw, 66px); }
   .title-lead { margin-top: 8px; padding: 5px 12px; font-size: 11.5px; }
