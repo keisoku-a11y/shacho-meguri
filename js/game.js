@@ -43,7 +43,7 @@
   // ───────────────────────── グローバル状態 ─────────────────────────
   let S = null;                 // 現在のゲーム状態
   let runToken = 0;             // 非同期処理の世代管理
-  let settings = { sound: true, speed: 'normal', seenIntro: false, lastSetup: null };
+  let settings = { sound: true, speed: 'normal', seenIntro: false, lastSetup: null, autoRoute: true, autoBuy: true };
   let setupState = null;
   let selectedCards = [];       // サイコロに使う進行カードの uid
   let turnStartSnapshot = null; // 現在の番のはじめの状態（途中でタイトルへ戻る用）
@@ -106,17 +106,21 @@
       if (raw.speed === 'fast' || raw.speed === 'normal') settings.speed = raw.speed;
       if (raw.seenIntro === true) settings.seenIntro = true;
       if (raw.lastSetup) settings.lastSetup = raw.lastSetup;
+      // テンポ設定は未保存（旧データ）ならON＝おまかせ
+      settings.autoRoute = raw.autoRoute !== false;
+      settings.autoBuy = raw.autoBuy !== false;
     } catch (e) { /* 読み込み失敗時は初期値 */ }
   }
   function saveSettings() {
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify({
         sound: settings.sound, speed: settings.speed, seenIntro: settings.seenIntro,
+        autoRoute: settings.autoRoute, autoBuy: settings.autoBuy,
         lastSetup: settings.lastSetup || setupFromState(S)
       }));
     } catch (e) { /* 保存できない環境では無視 */ }
   }
-  function pnum(ms) { return Math.max(1, Math.round(ms * (settings.speed === 'fast' ? 0.55 : 1))); }
+  function pnum(ms) { return Math.max(1, Math.round(ms * (settings.speed === 'fast' ? 0.5 : 1))); }
   function wait(ms) { return sleep(pnum(ms)); }
   function colorOf(p) { return D.COLORS[p.colorIndex % D.COLORS.length] || D.COLORS[0]; }
   function cur() { return S ? S.players[S.current] : null; }
@@ -167,7 +171,7 @@
     opts = opts || {};
     const layer = $('#toastLayer');
     if (!layer) return;
-    while (layer.children.length >= 3) layer.removeChild(layer.firstElementChild);
+    while (layer.children.length >= 2) layer.removeChild(layer.firstElementChild);
     const el = document.createElement('div');
     el.className = 'toast toast-' + (tone || 'info');
     let html = '';
@@ -177,7 +181,7 @@
     html += `<span class="toast-text">${text}</span>`;
     el.innerHTML = html;
     layer.appendChild(el);
-    const life = Math.max(700, Math.round((opts.dur || 2000) * pnum(1)));
+    const life = Math.max(650, Math.round((opts.dur || 1500) * pnum(1)));
     setTimeout(() => {
       el.classList.add('is-out');
       setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
@@ -954,10 +958,10 @@
         kicker: 'はじめての旅', title: '旅の心得', icon: '🧭',
         bodyHtml: `<div class="intro-rules">
           <div class="intro-rule"><span>🎲</span><div><b>サイコロをふって目的地へ</b><small>出た数だけ線路を進む。目的地に着くと援助金をゲット！</small></div></div>
-          <div class="intro-rule"><span>🏢</span><div><b>物件を買って稼ごう</b><small>物件駅に止まったら購入。3月の決算で収益がもらえる。駅の独占で収益2倍！</small></div></div>
+          <div class="intro-rule"><span>🏢</span><div><b>物件を買って稼ごう</b><small>物件駅に止まると自動で購入。3月の決算で収益がもらえる。駅の独占で収益2倍！</small></div></div>
           <div class="intro-rule"><span>👹</span><div><b>貧乏神に気をつけて</b><small>目的地から一番遠い社長にとりつく。カードや目的地到着で追い払おう。</small></div></div>
           <div class="intro-rule"><span>🃏</span><div><b>カードで大逆転</b><small>カード駅でゲット。進行カードはサイコロに加算、便利カードはその場で使える。</small></div></div>
-          <p class="modal-note center">地図はピンチ／ドラッグで拡大・移動できます。</p>
+          <p class="modal-note center">サイコロのあとはメッセージで止まらず、テンポよく進みます。進路・購入はメニューで「自分で選ぶ」に変更できます。地図はピンチ／ドラッグで拡大・移動。</p>
         </div>`,
         buttons: [{ label: '出発進行！ 🚄', value: 'ok', primary: true }],
         dismissible: false, closeX: false, className: 'modal-intro'
@@ -1045,55 +1049,38 @@
     hopAnim = null;
     renderHud();
     const p = cur();
-    try { await focusStation(p.pos, getFocusRel(p.pos), 360); } catch (e) { /* 無視 */ }
+    try { await focusStation(p.pos, getFocusRel(p.pos), 220); } catch (e) { /* 無視 */ }
     if (token !== runToken) return;
-    // ストップカードによる休み
+    // ストップカードによる休み（メッセージで止めず、トーストだけ出して自動で進む）
     if (p.skipTurns > 0) {
       p.skipTurns = Math.max(0, p.skipTurns - 1);
       S.phase = 'resolving'; renderHud();
       log(`${p.name} はストップカードで1回休み。`, 'warn');
       Sound.minus();
-      if (p.cpu) {
-        showToast(`💤 ${esc(p.name)} は ストップカードで1回休み！`, 'warn', { playerId: p.id, dur: 1700 });
-        await wait(900);
-      } else {
-        await openDialog({
-          kicker: 'ストップカード', title: 'この番は お休み…', icon: '💤',
-          bodyHtml: `<p class="center">${esc(p.name)} はストップカードで1回休み！<br>次の番まで待って、また巻き返そう。</p>`,
-          buttons: [{ label: 'わかった', value: 'ok', primary: true }], dismissible: false, closeX: false
-        });
-      }
+      spawnFloater('💤 1回休み', p.id, 'minus');
+      showToast(`💤 ${esc(p.name)} は ストップカードで1回休み！`, 'warn', { playerId: p.id, dur: 1400 });
+      await wait(750);
       if (token !== runToken) return;
       await finishTurn(token);
       return;
     }
-    // 貧乏神のいたずら
+    // 貧乏神のいたずら（こちらもトーストだけで自動進行）
     if (S.bonbiHolder === p.id) {
       S.phase = 'resolving'; renderHud();
-      await wait(360); if (token !== runToken) return;
+      await wait(200); if (token !== runToken) return;
       const eff = E.bonbiEffect(S, p.id, Math.random);
       Sound.bonbi();
       log(`貧乏神（${p.name}）：${eff.text}`, 'bonbi');
       renderHud(); updateOverlay();
-      if (p.cpu) {
-        showToast(`👹 ${esc(p.name)}：${esc(eff.text)}`, 'bonbi', { playerId: p.id, dur: 2300 });
-        await wait(1150);
-      } else {
-        await openDialog({
-          kicker: '貧乏神のいたずら', title: '貧乏神が やってきた！', icon: '👹',
-          bodyHtml: `<div class="bonbi-attack"><div class="ba-emoji">👹</div><p>${esc(eff.text)}</p></div>`,
-          buttons: [{ label: 'ぎゃー！', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-bonbi'
-        });
-      }
+      showToast(`👹 ${esc(p.name)}：${esc(eff.text)}`, 'bonbi', { playerId: p.id, dur: 1700 });
+      await wait(800);
       if (token !== runToken) return;
       renderHud();
     }
     S.phase = 'ready'; selectedCards = []; renderHud();
     if (p.cpu) {
-      await wait(420); if (token !== runToken) return;
+      await wait(200); if (token !== runToken) return;
       await runCpuTurn(token);
-    } else if (S.turnIndex === 0 && S.current === 0 && S.stats.arrivals.length === 0) {
-      showToast('💡 地図はピンチで拡大、ドラッグで移動。「カード」から進行カードを使えるよ', 'info', { dur: 3200 });
     }
   }
 
@@ -1148,7 +1135,7 @@
       stage.hidden = false; stage.classList.remove('settled'); face.classList.add('rolling');
       bon.hidden = !(bonus > 0); if (bonus > 0) bon.textContent = `カード +${bonus}マス`;
       cap.textContent = 'サイコロをふる！';
-      const spin = pnum(640), hold = pnum(580);
+      const spin = pnum(420), hold = pnum(360);
       const start = performance.now();
       let lastFace = 0, lastTick = 0, settled = false;
       const finish = () => { hideDice(); resolve(token === runToken); };
@@ -1156,7 +1143,7 @@
         if (token !== runToken) { finish(); return; }
         const elapsed = now - start;
         if (elapsed < spin) {
-          if (now - lastTick > 58) {
+          if (now - lastTick > 46) {
             lastTick = now;
             let f = 1 + Math.floor(Math.random() * 6);
             if (f === lastFace) f = (f % 6) + 1;
@@ -1186,8 +1173,9 @@
       if (!opts.length) opts = mapInfo.adj[fromId].slice();
       let nextId;
       if (opts.length === 1) nextId = opts[0];
-      else if (p.cpu) {
-        await wait(180); if (token !== runToken) return { cancelled: true };
+      else if (p.cpu || settings.autoRoute) {
+        // テンポ重視：人間も「目的地に近い方向」を自動で選ぶ（メニューでOFFにすると自分で選べる）
+        if (p.cpu) { await wait(70); if (token !== runToken) return { cancelled: true }; }
         nextId = E.cpuChooseRoute(S, p.id, fromId, prev);
       } else {
         nextId = await askDirection(p, opts, remaining);
@@ -1233,7 +1221,7 @@
   function animateHop(player, toId, token) {
     return new Promise(resolve => {
       const from = mapInfo.stations[player.pos], to = mapInfo.stations[toId];
-      const dur = pnum(190);
+      const dur = pnum(125);
       const t0 = performance.now();
       hopAnim = { playerId: player.id, x: from.x, y: from.y, k: 0 };
       Sound.hop();
@@ -1243,7 +1231,7 @@
       const tx = (to.x - (cam.cx - vw / 2)) / vw * rect.width;
       const ty = (to.y - (cam.cy - vh / 2)) / vh * rect.height;
       if (tx < rect.width * 0.2 || tx > rect.width * 0.8 || ty < rect.height * 0.22 || ty > rect.height * 0.8) {
-        tweenCamera({ cx: to.x, cy: to.y, rel: cam.rel }, dur + 90);
+        tweenCamera({ cx: to.x, cy: to.y, rel: cam.rel }, dur + 70);
       }
       const step = (now) => {
         if (token !== runToken) { hopAnim = null; resolve(false); return; }
@@ -1272,7 +1260,7 @@
     updateOverlay();
     const pos = getTokenScreenPos(p.id);
     spawnFloater(`+${reward.toLocaleString()}万`, p.id, 'plus');
-    burstConfetti(18, pos.x, pos.y);
+    burstConfetti(16, pos.x, pos.y);
     const newDest = E.setDestinationFrom(S, st.id, Math.random);
     const nd = station(newDest.id);
     const bonbi = E.assignBonbi(S, p.id);
@@ -1280,28 +1268,17 @@
     log(`次の目的地は ${nd.name}（援助金 ${fmtYen(newDest.base)}）。`, 'info');
     log(bonbi.text, bonbi.moved ? 'bonbi' : 'info');
     updateDestMarkerText(); renderHud(); updateOverlay();
-    if (p.cpu) {
-      showToast(`🚩 ${esc(p.name)} が ${esc(st.name)} に到着！ 援助金 +${fmtShort(reward)}円`, 'arrive', { playerId: p.id, dur: 2200 });
-      await wait(950); if (token !== runToken) return;
-      showToast(`👹 ${esc(bonbi.text)}`, 'bonbi', { dur: 2100 });
-      await wait(800);
-    } else {
-      const bonbiTitle = bonbi.moved ? `${esc(bonbi.holderName)} にとりついた！` : `貧乏神は ${esc(bonbi.holderName)} のまま`;
-      const body = `<div class="arrive-hero"><small>援助金をゲット！</small><strong>+${fmtYen(reward)}</strong></div>
-        <div class="arrive-grid">
-          <div class="arrive-row newdest-row"><div class="ar-ico">${nd.icon}</div><div class="ar-main"><small>次の目的地</small><strong>${esc(nd.name)}（${esc(nd.pref)}）</strong><span>援助金 ${fmtYen(newDest.base)} ・ ${esc(nd.desc)}</span></div></div>
-          <div class="arrive-row bonbi-row"><div class="ar-ico">👹</div><div class="ar-main"><small>貧乏神</small><strong>${bonbiTitle}</strong><span>${esc(bonbi.text)}</span></div></div>
-        </div>`;
-      await openDialog({
-        kicker: `🚩 ${st.name}駅に到着`, title: `${esc(p.name)} が ${esc(st.name)} に とうちゃく！`, icon: '🎉',
-        bodyHtml: body, buttons: [{ label: '次の目的地へ しゅっぱつ！', value: 'ok', primary: true }],
-        dismissible: false, closeX: false, className: 'modal-arrive'
-      });
+    // 到着・次の目的地・貧乏神はダイアログで止めず、自動で消えるトーストだけで知らせる
+    showToast(`🚩 ${esc(st.name)} に到着！ +${fmtShort(reward)}円 → 次の目的地 ${esc(nd.name)}`, 'arrive', { playerId: p.id, dur: 1450 });
+    if (bonbi.moved) {
+      spawnFloater('👹 貧乏神', bonbi.holder, 'minus');
     }
+    await wait(110);
   }
 
   async function resolveLanding(p, token) {
     const st = station(p.pos), pid = p.id, isCpu = p.cpu;
+    // プラス駅・マイナス駅：金額は浮かぶ数字と音だけで伝え、待たせない
     if (st.type === 'plus' || st.type === 'minus') {
       const amt = stationCashValue(st);
       if (st.type === 'plus') {
@@ -1310,8 +1287,6 @@
         renderHud(); updateOverlay();
         spawnFloater(`+${amt.toLocaleString()}万`, pid, 'plus');
         log(`${p.name} は ${st.name} のプラス駅で +${fmtYen(amt)}。`, 'money');
-        showToast(`${st.icon} ${esc(p.name)}：${esc(st.name)}のプラス駅 +${fmtShort(amt)}円`, 'plus', { playerId: pid, dur: 1500 });
-        await wait(520);
       } else {
         const loss = Math.min(Math.max(p.cash, 0), amt);
         p.cash -= loss;
@@ -1320,70 +1295,63 @@
         if (loss > 0) {
           spawnFloater(`−${loss.toLocaleString()}万`, pid, 'minus');
           log(`${p.name} は ${st.name} のマイナス駅で −${fmtYen(loss)}。`, 'minus');
-          showToast(`${st.icon} ${esc(p.name)}：${esc(st.name)}のマイナス駅 −${fmtShort(loss)}円`, 'minus', { playerId: pid, dur: 1500 });
         } else {
           log(`${p.name} は ${st.name} のマイナス駅に止まったが、払えるお金がなかった。`, 'minus');
-          showToast(`💸 ${esc(p.name)}：マイナス駅…でも手持ちがなくてセーフ！`, 'warn', { playerId: pid, dur: 1500 });
+          spawnFloater('セーフ！', pid, 'card');
         }
-        await wait(520);
       }
+      await wait(140);
       return;
     }
+    // カード駅：カード名を浮かぶ文字で知らせて、そのまま次へ
     if (st.type === 'card') {
       if (p.hand.length >= MAX_HAND) {
         log(`${p.name} は ${st.name} でカードを拾おうとしたが、手札がいっぱいだった。`, 'warn');
-        showToast(`🃏 カードがいっぱい！ ${esc(p.name)} はカードを拾えなかった…`, 'warn', { playerId: pid, dur: 1500 });
-        await wait(500); return;
+        spawnFloater('🃏 いっぱい！', pid, 'minus');
+        await wait(140); return;
       }
       const cid = E.drawCardId(Math.random);
       const inst = E.addCard(S, pid, cid);
-      if (!inst) { await wait(200); return; }
+      if (!inst) { await wait(100); return; }
       const def = D.CARDS[cid];
       Sound.card();
       log(`${p.name} は ${st.name} のカード駅で「${def.name}」を手に入れた。`, 'card');
-      renderHud();
-      if (isCpu) {
-        showToast(`🃏 ${esc(p.name)} は「${def.name}」を手に入れた！`, 'card', { playerId: pid, dur: 1700 });
-        await wait(560);
-      } else {
-        await openDialog({
-          kicker: `${st.icon} ${st.name}駅・カード駅`, title: 'カードを手に入れた！', icon: '🃏',
-          bodyHtml: `<div class="drawn-cards">${cardMiniHtml(def)}</div><p class="center small-note">カードは「カード」ボタンからいつでも使えるよ。</p>`,
-          buttons: [{ label: 'やったね！', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-cardget'
-        });
-      }
+      renderHud(); updateOverlay();
+      spawnFloater(`🃏 ${def.name}`, pid, 'card');
+      await wait(140);
       return;
     }
     if (st.type === 'property') {
       const unowned = st.props.map((_, i) => i).filter(i => E.ownerOf(S, st.id, i) === null);
       if (!unowned.length) {
-        showToast(`🏢 ${esc(st.name)}の物件はすべて売約済み`, 'info', { dur: 1300 });
-        await wait(360); return;
+        log(`${p.name} は ${st.name}駅に止まったが、物件はすべて売約済みだった。`, 'info');
+        await wait(90); return;
       }
-      if (isCpu) {
+      // 自動購入（CPUと、テンポ設定ONの人間）。OFFの人間だけ購入画面を開く
+      if (isCpu || settings.autoBuy) {
         const bought = E.cpuBuyProperties(S, pid, st.id);
         if (bought.length) {
           Sound.coin();
           const spent = bought.reduce((s, b) => s + b.price, 0);
           const names = bought.map(b => `「${b.name}」`).join('');
           const gotExclusive = bought.some(b => b.completes);
-          const ex = gotExclusive ? ' 👑 駅を独占！収益が2倍！' : '';
+          const ex = gotExclusive ? ' 👑 駅を独占！収益2倍！' : '';
           log(`${p.name} は ${st.name}駅で ${names} を購入（合計 ${fmtYen(spent)}）。${ex}`, 'money');
           renderHud(); updateOverlay();
           spawnFloater(`−${spent.toLocaleString()}万`, pid, 'minus');
-          showToast(`🏢 ${esc(p.name)} が ${esc(st.name)}で ${names} を購入${ex}`, gotExclusive ? 'arrive' : 'money', { playerId: pid, dur: 2000 });
-          await wait(680);
+          showToast(`🏢 ${esc(st.name)}で ${names} を購入${ex}`, gotExclusive ? 'arrive' : 'money', { playerId: pid, dur: gotExclusive ? 1600 : 1250 });
+          await wait(150);
         } else {
           log(`${p.name} は ${st.name}駅の物件を見送った。`, 'info');
-          await wait(180);
+          await wait(90);
         }
         return;
       }
       const affordable = unowned.some(i => p.cash >= st.props[i].price);
       if (!affordable) {
         log(`${p.name} は ${st.name}駅で物件を買えなかった。`, 'info');
-        showToast(`💸 ${esc(st.name)}の物件は高くて買えない…（所持金 ${fmtShortYen(p.cash)}）`, 'warn', { dur: 1700 });
-        await wait(560); return;
+        showToast(`💸 ${esc(st.name)}の物件は高くて買えない…（所持金 ${fmtShortYen(p.cash)}）`, 'warn', { dur: 1400 });
+        await wait(180); return;
       }
       await openPurchaseModal(p, st);
     }
@@ -1471,7 +1439,7 @@
       rows.forEach(r => { log(`${year}年目 決算：${r.name} の物件収入は ${fmtYen(r.income)}。`, 'money'); });
       Sound.arrive();
       renderHud(); updateOverlay();
-      await wait(320); if (token !== runToken) return;
+      await wait(160); if (token !== runToken) return;
       await showSettlement(rows, final, year);
       if (token !== runToken) return;
       S.current = 0; S.turnIndex++;
@@ -1575,13 +1543,13 @@
     while (token === runToken && S.phase === 'ready' && guard++ < 8) {
       const plan = cpuPickSpecialCard(p, destUsed);
       if (!plan) break;
-      await wait(400); if (token !== runToken) return;
+      await wait(200); if (token !== runToken) return;
       if (plan.inst.cardId === 'destchange') destUsed = true;
       await useCardAction(p.id, plan.inst, { targetId: plan.targetId }, true, token);
       if (token !== runToken) return;
     }
     if (token !== runToken || S.phase !== 'ready') return;
-    await wait(240); if (token !== runToken) return;
+    await wait(110); if (token !== runToken) return;
     const dist = E.distance(mapKey, p.pos, S.destination.id) || 0;
     const uids = E.bestMoveSubset(p.hand, dist);
     const cards = p.hand.filter(c => uids.indexOf(c.uid) >= 0);
@@ -1590,8 +1558,8 @@
       const bonus = cards.reduce((s, c) => s + D.CARDS[c.cardId].value, 0);
       const names = cards.map(c => D.CARDS[c.cardId].name).join('・');
       Sound.card();
-      showToast(`🃏 ${esc(p.name)} は ${names} を使った！ +${bonus}マス`, 'card', { playerId: p.id, dur: 1800 });
-      await wait(520); if (token !== runToken) return;
+      showToast(`🃏 ${names} を使った！ +${bonus}マス`, 'card', { playerId: p.id, dur: 1400 });
+      await wait(220); if (token !== runToken) return;
     }
     await executeRollAndMove(token, cards);
   }
@@ -1613,84 +1581,37 @@
     }
     log(logText, def.tone === 'devil' ? 'bonbi' : (def.kind === 'move' ? 'move' : 'card'));
     renderHud(); updateOverlay();
+    // カードの結果もダイアログで止めず、自動で消えるトースト／浮かぶ数字だけで伝える
     if (res.cardId === 'destchange') {
       updateDestMarkerText();
       const nd = station(res.destId);
-      if (isCpu) {
-        showToast(`🧭 新しい目的地は ${esc(nd.name)}！ 援助金 ${fmtShortYen(E.destinationReward(S))}`, 'info', { playerId: pid, dur: 2100 });
-        await wait(820); if (token !== runToken) return res;
-      } else {
-        await openDialog({
-          kicker: '🧭 目的地変更カード', title: `新しい目的地は ${esc(nd.name)}！`, icon: '',
-          bodyHtml: `<div class="dest-change-box"><span class="dest-change-icon">${nd.icon}</span><strong>${esc(nd.name)}（${esc(nd.pref)}）</strong><span>援助金 ${fmtYen(E.destinationReward(S))}</span></div><p class="center small-note">${esc(nd.desc)}</p>`,
-          buttons: [{ label: 'めざせ！', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-destchange'
-        });
-      }
+      spawnFloater('🧭 目的地変更', pid, 'card');
+      showToast(`🧭 新しい目的地は ${esc(nd.name)}！ 援助金 ${fmtShortYen(E.destinationReward(S))}`, 'info', { playerId: pid, dur: 1500 });
     } else if (res.cardId === 'fukubukuro') {
       Sound.card();
-      const cardsHtml = res.cards.length ? res.cards.map(c => cardMiniHtml(D.CARDS[c.cardId])).join('') : '<p class="center small-note">カードがいっぱいで、袋は空っぽだった…</p>';
-      const lostHtml = res.lost ? `<p class="center small-note">カードがいっぱいで ${res.lost}枚 あふれた…</p>` : '';
-      if (isCpu) {
-        showToast(`🎁 ${esc(p.name)} は福袋カードで ${res.cards.length}枚 ゲット！`, 'card', { playerId: pid, dur: 1700 });
-        await wait(540); if (token !== runToken) return res;
-      } else {
-        await openDialog({
-          kicker: '🎁 福袋カード', title: 'カードを2枚引いた！', icon: '',
-          bodyHtml: `<div class="drawn-cards">${cardsHtml}</div>${lostHtml}`,
-          buttons: [{ label: 'やったー！', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-fuku'
-        });
-      }
+      const gotNames = res.cards.map(c => D.CARDS[c.cardId].name).join('、');
+      let text = res.cards.length ? `🎁 ${gotNames} をゲット！` : '🎁 カードがいっぱいで空っぽ…';
+      if (res.lost) text += `（${res.lost}枚あふれ）`;
+      spawnFloater('🎁 福袋', pid, 'card');
+      showToast(text, 'card', { playerId: pid, dur: 1500 });
     } else if (res.cardId === 'takarakuji') {
       Sound.coin(); renderHud(); updateOverlay();
       spawnFloater(`+${res.amount.toLocaleString()}万`, pid, 'plus');
-      if (isCpu) {
-        showToast(`🎫 ${esc(p.name)} の宝くじが ${fmtShortYen(res.amount)} 当たった！`, 'plus', { playerId: pid, dur: 1800 });
-        await wait(560); if (token !== runToken) return res;
-      } else {
-        await openDialog({
-          kicker: '🎫 宝くじカード', title: '大当たり！', icon: '',
-          bodyHtml: `<div class="big-money">+${fmtYen(res.amount)}</div><p class="center small-note">宝くじが当たった！</p>`,
-          buttons: [{ label: 'わーい！', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-lottery'
-        });
-      }
+      showToast(`🎫 宝くじが ${fmtShortYen(res.amount)} 当たった！`, 'plus', { playerId: pid, dur: 1400 });
     } else if (res.cardId === 'oharai') {
       Sound.arrive();
-      if (isCpu) {
-        showToast(`🧹 ${esc(p.name)} は貧乏神を追い払った！`, 'plus', { playerId: pid, dur: 1600 });
-        await wait(500); if (token !== runToken) return res;
-      } else {
-        await openDialog({
-          kicker: '🧹 お祓いカード', title: '貧乏神を追い払った！', icon: '',
-          bodyHtml: `<div class="bonbi-attack purify"><div class="ba-emoji">🧹✨</div><p>${esc(p.name)} の周りがすっきりした！<br>これで心おきなく旅ができる。</p></div>`,
-          buttons: [{ label: 'ありがたい！', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-oharai'
-        });
-      }
+      spawnFloater('🧹 お祓い！', pid, 'plus');
+      showToast('🧹 貧乏神を追い払った！', 'plus', { playerId: pid, dur: 1300 });
     } else if (res.cardId === 'nasuri') {
       Sound.bonbi();
       const target = S.players[res.targetId];
-      if (isCpu) {
-        showToast(`👹 ${esc(p.name)} は ${esc(target.name)} に貧乏神を押しつけた！`, 'bonbi', { playerId: pid, dur: 2000 });
-        await wait(720); if (token !== runToken) return res;
-      } else {
-        await openDialog({
-          kicker: '👹 なすりつけカード', title: `${esc(target.name)} に押しつけた！`, icon: '',
-          bodyHtml: `<div class="bonbi-attack"><div class="ba-emoji">👹➡️</div><p>貧乏神は ${esc(target.name)} にとりついた。<br>${esc(target.name)} の番が楽しみだ…。</p></div>`,
-          buttons: [{ label: 'ニヤリ', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-nasuri'
-        });
-      }
+      spawnFloater('👹 なすりつけ', pid, 'card');
+      showToast(`👹 ${esc(target.name)} に貧乏神を押しつけた！`, 'bonbi', { playerId: pid, dur: 1500 });
     } else if (res.cardId === 'stop') {
       Sound.card();
       const target = S.players[res.targetId];
-      if (isCpu) {
-        showToast(`✋ ${esc(p.name)} は ${esc(target.name)} を1回休みにした！`, 'info', { playerId: pid, dur: 1700 });
-        await wait(520); if (token !== runToken) return res;
-      } else {
-        await openDialog({
-          kicker: '✋ ストップカード', title: `${esc(target.name)} は 1回休み！`, icon: '',
-          bodyHtml: `<div class="bonbi-attack stop"><div class="ba-emoji">✋💤</div><p>${esc(target.name)} は次の番に動けない。<br>その間に差をつけよう！</p></div>`,
-          buttons: [{ label: 'よし！', value: 'ok', primary: true }], dismissible: false, closeX: false, className: 'modal-stop'
-        });
-      }
+      spawnFloater('✋ ストップ！', pid, 'card');
+      showToast(`✋ ${esc(target.name)} を1回休みにした！`, 'info', { playerId: pid, dur: 1300 });
     }
     renderHud(); updateOverlay();
     return res;
@@ -1858,18 +1779,19 @@
   // ───────────────────────── モーダル：ヘルプ・記録・メニュー ─────────────────────────
   const HELP_HTML = `<div class="help-list">
     <section><h4>🎯 めざすもの</h4><p>決められた年数が終わったとき、<b>総資産（手元の現金＋物件の価格）</b>が一番多い社長の勝ち！ 最初の持ち金は1,000万円、カードを1枚持って出発します。</p></section>
-    <section><h4>🎲 ターンの流れ</h4><p>サイコロをふって、出た数だけ線路を進みます。分かれ道は好きな方向へ。<b>目的地</b>にたどり着くと援助金がもらえて、新しい目的地が決まります。目的地を通り過ぎる途中でも、着いた時点でストップします。</p></section>
+    <section><h4>🎲 ターンの流れ</h4><p>サイコロをふって、出た数だけ線路を進みます。分かれ道は<b>目的地に近い方向へおまかせ</b>（メニューでOFFにすると自分で選べます）。<b>目的地</b>にたどり着くと援助金がもらえて、新しい目的地が決まります。到着・カード・物件購入はダイアログで止まらず、自動で進みます。</p></section>
     <section><h4>🚉 駅の種類</h4><ul class="legend-list">
       <li><i class="lg lg-property"></i><span><b>物件駅</b>：物件を買える。3月末の決算で年間収益がもらえる。</span></li>
       <li><i class="lg lg-plus"></i><span><b>プラス駅</b>：お金がもらえる。年が進むほど金額アップ。</span></li>
       <li><i class="lg lg-minus"></i><span><b>マイナス駅</b>：お金がへる。年が進むほど金額アップ。</span></li>
       <li><i class="lg lg-card"></i><span><b>カード駅</b>：カードを1枚もらえる（手札12枚まで）。</span></li>
     </ul></section>
-    <section><h4>🏢 物件と独占</h4><p>物件駅に止まったら、所持金の範囲で好きなだけ買えます。同じ駅の物件を<b>ぜんぶ買うと「独占」</b>になり、その駅の収益が2倍！ 物件は自分の番なら社長チップをタップして「社長カルテ」を開き、価格の80%で売却できます。</p></section>
+    <section><h4>🏢 物件と独占</h4><p>物件駅に止まると、買える範囲で<b>自動で購入</b>します（メニューの「物件を自動で買う」をOFFにすると、自分で選んで買えます）。同じ駅の物件を<b>ぜんぶ買うと「独占」</b>になり、その駅の収益が2倍！ 物件は自分の番なら社長チップをタップして「社長カルテ」を開き、価格の80%で売却できます。</p></section>
     <section><h4>👹 貧乏神</h4><p>誰かが目的地に着くと、<b>新しい目的地から一番遠い社長</b>に貧乏神がとりつきます。貧乏神がついている社長の番のはじめに、お金を巻き上げられる・カードを破られる・物件を半額でたたき売られる…などのいたずらが起きます。目的地に着くか、お祓いカード・なすりつけカードで追い払いましょう。</p></section>
     <section><h4>🃏 カード</h4><p>手札は12枚まで。カード駅や福袋カードで手に入ります。<b>進行カード</b>（急行＋3、特急＋5、新幹線＋8、のぞみ＋12、はやぶさ＋18、リニア＋25）はサイコロの前に何枚でも組み合わせて使え、出た目に加算されます。<b>便利・妨害カード</b>は自分の番ならいつでもその場で使えます。</p></section>
     <section><h4>💰 3月の決算</h4><p>3月は決算月。持ち物件の年間収益がまとめて手元に入ります。年数が進むと、援助金も少しずつアップしていきます。</p></section>
     <section><h4>📱 地図の操作</h4><p>ピンチ／ホイールで拡大・縮小、ドラッグで移動。右上の＋・−・全体・📍ボタンでも操作できます。駅をタップすると駅の情報を表示します。</p></section>
+    <section><h4>⚙️ テンポ設定（メニュー）</h4><p>「物件を自動で買う」「分かれ道はおまかせ」は初期状態でON。サイコロのあとに止まらず進みたい人向けです。OFFにすると、購入画面や進路選択画面が開きます。「演出スピード：はやい」でさらにサクサク進みます。</p></section>
   </div>`;
 
   function openHelp() {
@@ -1904,21 +1826,25 @@
           <button type="button" class="menu-item danger" data-menu="title"><span class="mi-ico">🏠</span>タイトルへもどる<span class="mi-arrow">›</span></button>
         </div>
         <div class="menu-settings">
+          <div class="setting-row"><span>🏢 物件を自動で買う</span><button type="button" class="toggle-pill ${settings.autoBuy ? 'is-on' : ''}" data-toggle="autoBuy">${settings.autoBuy ? 'ON' : 'OFF'}</button></div>
+          <div class="setting-row"><span>🛤️ 分かれ道はおまかせ</span><button type="button" class="toggle-pill ${settings.autoRoute ? 'is-on' : ''}" data-toggle="autoRoute">${settings.autoRoute ? 'ON' : 'OFF'}</button></div>
           <div class="setting-row"><span>🔊 サウンド</span><button type="button" class="toggle-pill ${settings.sound ? 'is-on' : ''}" data-toggle="sound">${settings.sound ? 'ON' : 'OFF'}</button></div>
           <div class="setting-row"><span>⏩ 演出スピード</span><div class="seg-mini"><button type="button" data-speed="normal" class="${settings.speed === 'normal' ? 'is-on' : ''}">ふつう</button><button type="button" data-speed="fast" class="${settings.speed === 'fast' ? 'is-on' : ''}">はやい</button></div></div>
         </div>
+        <p class="modal-note">自動設定がONなら、サイコロをふったあとは止まらずスイスイ進みます。OFFにすると、物件の購入画面や分かれ道の選択画面が開きます。</p>
         <p class="modal-note">タイトルへもどっても、いまの番のはじめから「つづきから」で再開できます。</p>
       </div>`;
   }
   function openMenu() {
     if (!S || S.phase !== 'ready' || cur().cpu) return;
     const m = openCustomModal(menuInner(), 'modal-menu', { sheet: false, dismissible: true });
-    const soundBtn = m.card.querySelector('[data-toggle="sound"]');
-    if (soundBtn) soundBtn.addEventListener('click', () => {
-      toggleSound();
-      soundBtn.classList.toggle('is-on', settings.sound);
-      soundBtn.textContent = settings.sound ? 'ON' : 'OFF';
-    });
+    $$('[data-toggle]', m.card).forEach(btn => btn.addEventListener('click', () => {
+      const key = btn.dataset.toggle;
+      if (key === 'sound') toggleSound();
+      else if (key === 'autoBuy' || key === 'autoRoute') { settings[key] = !settings[key]; saveSettings(); if (settings[key]) Sound.click(); }
+      btn.classList.toggle('is-on', !!settings[key]);
+      btn.textContent = settings[key] ? 'ON' : 'OFF';
+    }));
     $$('[data-speed]', m.card).forEach(btn => btn.addEventListener('click', () => {
       settings.speed = btn.dataset.speed; saveSettings(); Sound.click();
       $$('[data-speed]', m.card).forEach(b => b.classList.toggle('is-on', b.dataset.speed === settings.speed));
